@@ -133,7 +133,7 @@ ax2.scatter(sc_x[-1], sc_z[-1], s=100, c='red', marker='D',
 # Add sun to legend with custom size
 sun_legend2 = Line2D([0], [0], marker='o', color='w', markerfacecolor='orange', markersize=sun_legend_size,
                      markeredgecolor='darkorange', markeredgewidth=1, label='Sun')
-ax2.legend(handles=ax2.get_legend_handles_labels()[0] + [sun_legend2], loc='best', fontsize=9, labelspacing=legend_label_spacing)
+ax2.legend(handles=ax2.get_legend_handles_labels()[0] + [sun_legend2], loc='lower right', fontsize=9, labelspacing=legend_label_spacing)
 ax2.set_xlabel('X (AU)', fontsize=11, fontweight='bold')
 ax2.set_ylabel('Z (AU)', fontsize=11, fontweight='bold')
 ax2.set_title('XZ Plane View (Heliocentric)', fontsize=13, fontweight='bold')
