@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spacecraft Trajectory Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'LT Binary Neue', sans-serif;
+            overflow: hidden;
+            background: linear-gradient(135deg, #000000 0%, #1a1a2e 100%);
+            color: #ffffff;
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+
+        #info-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            min-width: 300px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        #info-panel h1 {
+            font-size: 24px;
+            margin-bottom: 15px;
+            color: #ff7800;
+            text-shadow: 0 0 10px rgba(255, 120, 0, 0.5);
+        }
+
+        .info-item {
+            margin: 10px 0;
+            padding: 8px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+        }
+
+        .info-label {
+            color: #888;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .info-value {
+            color: #fff;
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: 4px;
+        }
+
+        #controls-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px 30px;
+            border-radius: 12px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            min-width: 600px;
+        }
+
+        #time-slider {
+            width: 100%;
+            height: 8px;
+            border-radius: 4px;
+            background: linear-gradient(90deg, #ff7800, #7b2cbf);
+            outline: none;
+            cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        #time-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #ff7800;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(255, 120, 0, 0.8);
+        }
+
+        #time-slider::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #ff7800;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(255, 120, 0, 0.8);
+            border: none;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+            justify-content: center;
+        }
+
+        button {
+            background: linear-gradient(135deg, #ff7800, #7b2cbf);
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            color: white;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            box-shadow: 0 4px 15px rgba(0, 212, 255, 0.3);
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 212, 255, 0.5);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+        
+        #legend {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin: 10px 0;
+            gap: 12px;
+        }
+
+        .legend-color {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            box-shadow: 0 0 10px currentColor;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 24px;
+            color: #ff7800;
+            text-align: center;
+        }
+
+        .spinner {
+            border: 4px solid rgba(0, 212, 255, 0.3);
+            border-top: 4px solid #ff7800;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        #date-display {
+            text-align: center;
+            font-size: 18px;
+            color: #ff7800;
+            margin-bottom: 10px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(255, 120, 0, 0.8);
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <div class="spinner"></div>
+        <div>Loading Orbit Data...</div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <div id="info-panel">
+        <h1>Spacecraft Trajectory Visualizer</h1>
+        <div class="info-item">
+            <div class="info-label">Spacecraft Distance</div>
+            <div class="info-value" id="sc-distance">-- AU</div>
+        </div>
+        <div class="info-item">
+            <div class="info-label">Earth Distance</div>
+            <div class="info-value" id="earth-distance">-- AU</div>
+        </div>
+        <div class="info-item">
+            <div class="info-label">Day</div>
+            <div class="info-value" id="mission-day">-- / --</div>
+        </div>
+    </div>
+
+    <div id="legend">
+        <div class="legend-item">
+            <div class="legend-color" style="background: #FDB813; box-shadow: 0 0 20px #FDB813;"></div>
+            <span>Sun</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #1E90FF;"></div>
+            <span>Earth</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #FF4444;"></div>
+            <span>Spacecraft</span>
+        </div>
+    </div>
+
+    <div id="controls-panel">
+        <div id="date-display">Nov 12, 2025</div>
+        <input type="range" id="time-slider" min="0" max="100" value="0">
+        <div class="button-group">
+            <button id="play-pause-btn">▶ Play</button>
+            <button id="reset-btn">⟲ Reset View</button>
+            <button id="speed-btn">Speed: 0.5x</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+                    @import url('https://fonts.cdnfonts.com/css/lt-binary-neue');
+    </style>
+        
+    <script>
+        // Global variables
+        let scene, camera, renderer, controls;
+        let sun, earth, spacecraft;
+        let earthOrbit, spacecraftOrbit;
+        let trajectoryData = [];
+        let currentTimeIndex = 0;
+        let isPlaying = false;
+        let playbackSpeed = 0.5;
+        let animationId = null;
+
+        // Constants
+        const AU_SCALE = 100; // 1 AU = 100 units in the scene
+        const ORBIT_SEGMENTS = 512;
+
+        // Initialize the visualization
+        async function init() {
+            // Load trajectory data
+            await loadTrajectoryData();
+
+            // Setup scene
+            setupScene();
+            setupLights();
+            createSun();
+            createEarth();
+            createSpacecraft();
+            createOrbits();
+            setupControls();
+
+            // Hide loading screen
+            document.getElementById('loading').classList.add('hidden');
+
+            // Setup event listeners
+            setupEventListeners();
+
+            // Start animation loop
+            animate();
+
+            // Update display
+            updatePositions();
+            updateTimeDisplay();
+        }
+
+        async function loadTrajectoryData() {
+            try {
+                const response = await fetch('trajectory_data.json');
+                trajectoryData = await response.json();
+                document.getElementById('time-slider').max = trajectoryData.length - 1;
+            } catch (error) {
+                console.error('Error loading trajectory data:', error);
+                document.getElementById('loading').innerHTML =
+                    '<div style="color: #ff4444;">Error loading trajectory data.<br>Please ensure trajectory_data.json is in the same directory.</div>';
+            }
+        }
+
+        function setupScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            // Add starfield
+            const starsGeometry = new THREE.BufferGeometry();
+            const starsMaterial = new THREE.PointsMaterial({
+                color: 0xFFFFFF,
+                size: 0.7,
+                transparent: true
+            });
+
+            const starsVertices = [];
+            for (let i = 0; i < 10000; i++) {
+                const x = (Math.random() - 0.5) * 2000;
+                const y = (Math.random() - 0.5) * 2000;
+                const z = (Math.random() - 0.5) * 2000;
+                starsVertices.push(x, y, z);
+            }
+
+            starsGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starsVertices, 3));
+            const stars = new THREE.Points(starsGeometry, starsMaterial);
+            scene.add(stars);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(
+                25,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                2000
+            );
+            camera.position.set(0, 150, 250);
+            camera.lookAt(0, 0, 0);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupLights() {
+            // Ambient light
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambientLight);
+
+            // Sun light
+            const sunLight = new THREE.PointLight(0xFDB813, 2, 500);
+            sunLight.position.set(0, 0, 0);
+            scene.add(sunLight);
+        }
+
+        function createSun() {
+            const geometry = new THREE.SphereGeometry(8, 32, 32);
+            const material = new THREE.MeshBasicMaterial({
+                color: 0xFDB813,
+                emissive: 0xFDB813,
+                emissiveIntensity: 1
+            });
+            sun = new THREE.Mesh(geometry, material);
+            scene.add(sun);
+
+            // Sun glow
+            const glowGeometry = new THREE.SphereGeometry(10, 32, 32);
+            const glowMaterial = new THREE.MeshBasicMaterial({
+                color: 0xFDB813,
+                transparent: true,
+                opacity: 0.3
+            });
+            const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+            sun.add(glow);
+        }
+
+        function createEarth() {
+            const geometry = new THREE.SphereGeometry(0.75, 32, 32);
+            const material = new THREE.MeshStandardMaterial({
+                color: 0x1E90FF,
+                emissive: 0x1E90FF,
+                emissiveIntensity: 0.3
+            });
+            earth = new THREE.Mesh(geometry, material);
+            scene.add(earth);
+        }
+
+        function createSpacecraft() {
+            // Create a simple spacecraft representation
+            const geometry = new THREE.OctahedronGeometry(1);
+            const material = new THREE.MeshStandardMaterial({
+                color: 0xFF4444,
+                emissive: 0xFF4444,
+                emissiveIntensity: 0.5,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+            spacecraft = new THREE.Mesh(geometry, material);
+            scene.add(spacecraft);
+
+            // Add spacecraft trail
+            const trailGeometry = new THREE.SphereGeometry(0.5, 8, 8);
+            const trailMaterial = new THREE.MeshBasicMaterial({
+                color: 0xFF4444,
+                transparent: true,
+                opacity: 0.6
+            });
+            spacecraft.trail = new THREE.Mesh(trailGeometry, trailMaterial);
+            scene.add(spacecraft.trail);
+        }
+
+        function createOrbits() {
+            // Earth orbit
+            earthOrbit = createOrbitLine(trajectoryData.map(d => ({
+                x: d.earth_x,
+                y: d.earth_z,
+                z: d.earth_y
+            })), 0x1E90FF);
+            scene.add(earthOrbit);
+
+            // Spacecraft orbit
+            spacecraftOrbit = createOrbitLine(trajectoryData.map(d => ({
+                x: d.sc_x,
+                y: d.sc_z,
+                z: d.sc_y
+            })), 0xFF4444);
+            scene.add(spacecraftOrbit);
+        }
+
+        function createOrbitLine(positions, color) {
+            const points = [];
+            const kmToAU = 1.0 / 149597870.7;
+
+            for (let i = 0; i < positions.length; i++) {
+                points.push(new THREE.Vector3(
+                    positions[i].x * kmToAU * AU_SCALE,
+                    positions[i].y * kmToAU * AU_SCALE,
+                    positions[i].z * kmToAU * AU_SCALE
+                ));
+            }
+
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            const material = new THREE.LineBasicMaterial({
+                color: color,
+                transparent: true,
+                opacity: 0.6,
+                linewidth: 2
+            });
+
+            return new THREE.Line(geometry, material);
+        }
+
+        function setupControls() {
+            // Simple orbit controls using mouse
+            let isDragging = false;
+            let previousMousePosition = { x: 0, y: 0 };
+            let cameraRotation = { x: 0, y: 0 };
+
+            renderer.domElement.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            renderer.domElement.addEventListener('mousemove', (e) => {
+                if (isDragging) {
+                    const deltaX = e.clientX - previousMousePosition.x;
+                    const deltaY = e.clientY - previousMousePosition.y;
+
+                    cameraRotation.y += deltaX * -0.005;
+                    cameraRotation.x += deltaY * 0.005;
+
+                    cameraRotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, cameraRotation.x));
+
+                    updateCameraPosition();
+
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                }
+            });
+
+            renderer.domElement.addEventListener('mouseup', () => {
+                isDragging = false;
+            });
+
+            renderer.domElement.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                const zoomSpeed = 0.1;
+                const distance = camera.position.length();
+                const newDistance = distance + (e.deltaY > 0 ? 20 : -20);
+                const clampedDistance = Math.max(50, Math.min(500, newDistance));
+                camera.position.normalize().multiplyScalar(clampedDistance);
+            });
+
+            function updateCameraPosition() {
+                const distance = camera.position.length();
+                camera.position.x = distance * Math.sin(cameraRotation.y) * Math.cos(cameraRotation.x);
+                camera.position.y = distance * Math.sin(cameraRotation.x);
+                camera.position.z = distance * Math.cos(cameraRotation.y) * Math.cos(cameraRotation.x);
+                camera.lookAt(0, 0, 0);
+            }
+        }
+
+        function setupEventListeners() {
+            // Time slider
+            document.getElementById('time-slider').addEventListener('input', (e) => {
+                currentTimeIndex = parseInt(e.target.value);
+                updatePositions();
+                updateTimeDisplay();
+            });
+
+            // Play/Pause button
+            document.getElementById('play-pause-btn').addEventListener('click', togglePlayPause);
+
+            // Reset view button
+            document.getElementById('reset-btn').addEventListener('click', resetView);
+
+            // Speed button
+            document.getElementById('speed-btn').addEventListener('click', cycleSpeed);
+        }
+
+        function updatePositions() {
+            if (trajectoryData.length === 0) return;
+
+            const data = trajectoryData[currentTimeIndex];
+            const kmToAU = 1.0 / 149597870.7;
+
+            // Update Earth position
+            earth.position.set(
+                data.earth_x * kmToAU * AU_SCALE,
+                data.earth_z * kmToAU * AU_SCALE,
+                data.earth_y * kmToAU * AU_SCALE
+            );
+
+            // Update spacecraft position
+            spacecraft.position.set(
+                data.sc_x * kmToAU * AU_SCALE,
+                data.sc_z * kmToAU * AU_SCALE,
+                data.sc_y * kmToAU * AU_SCALE
+            );
+            spacecraft.trail.position.copy(spacecraft.position);
+
+            // Update info panel
+            const scDistAU = Math.sqrt(
+                data.sc_x ** 2 + data.sc_y ** 2 + data.sc_z ** 2
+            ) * kmToAU;
+            const earthDistAU = Math.sqrt(
+                data.earth_x ** 2 + data.earth_y ** 2 + data.earth_z ** 2
+            ) * kmToAU;
+
+            document.getElementById('sc-distance').textContent = scDistAU.toFixed(4) + ' AU';
+            document.getElementById('earth-distance').textContent = earthDistAU.toFixed(4) + ' AU';
+            document.getElementById('mission-day').textContent =
+                `${currentTimeIndex + 1} / ${trajectoryData.length}`;
+        }
+
+        function updateTimeDisplay() {
+            if (trajectoryData.length === 0) return;
+            const data = trajectoryData[currentTimeIndex];
+            document.getElementById('date-display').textContent = data.utc;
+        }
+
+        function togglePlayPause() {
+            isPlaying = !isPlaying;
+            const btn = document.getElementById('play-pause-btn');
+            btn.textContent = isPlaying ? '⏸ Pause' : '▶ Play';
+        }
+
+        function resetView() {
+            camera.position.set(0, 150, 250);
+            camera.lookAt(0, 0, 0);
+        }
+
+        function cycleSpeed() {
+            const speeds = [0.5, 1, 2, 5, 10];
+            const currentIndex = speeds.indexOf(playbackSpeed);
+            playbackSpeed = speeds[(currentIndex + 1) % speeds.length];
+            document.getElementById('speed-btn').textContent = `Speed: ${playbackSpeed}x`;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Auto-advance time if playing
+            if (isPlaying) {
+                currentTimeIndex += playbackSpeed;
+                if (currentTimeIndex >= trajectoryData.length - 1) {
+                    currentTimeIndex = 0;
+                }
+                document.getElementById('time-slider').value = currentTimeIndex;
+                updatePositions();
+                updateTimeDisplay();
+            }
+
+            // Rotate sun slowly
+            if (sun) {
+                sun.rotation.y += 0.001;
+            }
+
+            // Rotate Earth
+            if (earth) {
+                earth.rotation.y += 0.01;
+            }
+
+            // Rotate spacecraft
+            if (spacecraft) {
+                spacecraft.rotation.x += 0.02;
+                spacecraft.rotation.y += 0.02;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Start the visualization
+        init();
+    </script>
+</body>
+</html>

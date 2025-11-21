@@ -1,0 +1,14 @@
+# SPICE kernels - large reference files, can be downloaded from NAIF
+*.tls
+*.tpc
+*.bsp
+*.tls
+
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+trajectory_data.json
+/trajectory*.png
