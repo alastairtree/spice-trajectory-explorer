@@ -307,6 +307,21 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
     earth_y = np.array([p['earth_y'] * km_to_au for p in data])
     earth_z = np.array([p['earth_z'] * km_to_au for p in data])
 
+    # Calculate angular separation between spacecraft and Earth as viewed from Sun
+    earth_sun_vec = np.column_stack([earth_x, earth_y, earth_z])
+    sc_sun_vec = np.column_stack([sc_x, sc_y, sc_z])
+
+    # Normalize vectors
+    earth_sun_norm = np.linalg.norm(earth_sun_vec, axis=1)
+    sc_sun_norm = np.linalg.norm(sc_sun_vec, axis=1)
+    earth_sun_unit = earth_sun_vec / earth_sun_norm[:, np.newaxis]
+    sc_sun_unit = sc_sun_vec / sc_sun_norm[:, np.newaxis]
+
+    # Calculate dot product and angular separation in degrees
+    dot_product = np.sum(earth_sun_unit * sc_sun_unit, axis=1)
+    dot_product = np.clip(dot_product, -1.0, 1.0)  # Handle numerical errors
+    ang_sep = np.degrees(np.arccos(dot_product))
+
     # Parse dates
     dates = []
     for point in data:
@@ -315,15 +330,67 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
         except:
             dates.append(datetime.now())
 
-    # Calculate distances
-    sc_distances = np.sqrt(sc_x**2 + sc_y**2 + sc_z**2)
-    earth_distances = np.sqrt(earth_x**2 + earth_y**2 + earth_z**2)
-    days = np.arange(len(data))
-
     # Calculate geocentric coordinates for L1 view
     sc_geo_x = sc_x - earth_x
     sc_geo_y = sc_y - earth_y
     sc_geo_z = sc_z - earth_z
+
+    # Calculate Moon-Sun separation angle for geocentric view
+    # For this, we need to calculate the Sun direction from spacecraft in geocentric frame
+    sun_from_sc_geo_x = 0 - sc_geo_x  # Sun is at origin in heliocentric, so reverse spacecraft position
+    sun_from_sc_geo_y = 0 - sc_geo_y
+    sun_from_sc_geo_z = 0 - sc_geo_z
+
+    # For Moon position, we use a simplified calculation (Moon orbits Earth at ~0.0026 AU)
+    # This is approximate - for real missions you'd need precise Moon ephemeris
+    moon_distance_au = 0.0026  # ~384,400 km
+    # Approximate Moon position (circular orbit, 27.3 day period)
+    days_array = np.arange(len(data))
+    moon_phase = 2 * np.pi * days_array / 27.3  # Moon orbital period ~27.3 days
+    moon_geo_x = moon_distance_au * np.cos(moon_phase)
+    moon_geo_y = moon_distance_au * np.sin(moon_phase)
+    moon_geo_z = np.zeros_like(moon_geo_x)  # Simplified: Moon in Earth's orbital plane
+
+    # Calculate Moon direction from spacecraft
+    moon_from_sc_geo_x = moon_geo_x - sc_geo_x
+    moon_from_sc_geo_y = moon_geo_y - sc_geo_y
+    moon_from_sc_geo_z = moon_geo_z - sc_geo_z
+
+    # Calculate Moon-Sun separation angle as viewed from spacecraft
+    sun_from_sc_vec = np.column_stack([sun_from_sc_geo_x, sun_from_sc_geo_y, sun_from_sc_geo_z])
+    moon_from_sc_vec = np.column_stack([moon_from_sc_geo_x, moon_from_sc_geo_y, moon_from_sc_geo_z])
+
+    # Normalize vectors
+    sun_norm = np.linalg.norm(sun_from_sc_vec, axis=1)
+    moon_norm = np.linalg.norm(moon_from_sc_vec, axis=1)
+    sun_unit = sun_from_sc_vec / sun_norm[:, np.newaxis]
+    moon_unit = moon_from_sc_vec / moon_norm[:, np.newaxis]
+
+    # Calculate Moon-Sun angular separation
+    dot_product_moon_sun = np.sum(sun_unit * moon_unit, axis=1)
+    dot_product_moon_sun = np.clip(dot_product_moon_sun, -1.0, 1.0)
+    moon_sun_ang_sep = np.degrees(np.arccos(dot_product_moon_sun))
+
+    # Define color mapping function based on angular separation
+    def get_color_array(angles):
+        colors = []
+        for angle in angles:
+            if angle > 30:
+                colors.append('rgb(204, 51, 51)')    # REDDISH - Not useful
+            elif angle > 20:
+                colors.append('rgb(255, 128, 0)')    # ORANGE - Poor
+            elif angle > 10:
+                colors.append('rgb(51, 204, 51)')    # GREEN - Useful
+            elif angle > 5:
+                colors.append('rgb(51, 204, 51)')    # GREEN - Good
+            else:
+                colors.append('rgb(51, 51, 255)')    # BLUE - Excellent
+        return colors
+
+    # Calculate distances
+    sc_distances = np.sqrt(sc_x**2 + sc_y**2 + sc_z**2)
+    earth_distances = np.sqrt(earth_x**2 + earth_y**2 + earth_z**2)
+    days = np.arange(len(data))
 
     # Calculate L1 position (approximately 1.5 million km from Earth towards Sun = ~0.01 AU)
     l1_distance_au = 0.01  # L1 is about 1.5 million km from Earth
@@ -337,49 +404,57 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
         horizontal_spacing=0.1, vertical_spacing=0.15
     )
 
-    # Add all traces in order for heliocentric view
+    # Create color array for the full trajectory
+    trajectory_colors = get_color_array(ang_sep)
+    geocentric_trajectory_colors = get_color_array(moon_sun_ang_sep)
 
+    # Add all traces in order for heliocentric view
     # XY Plot (subplot 1,1) - Traces 0-8
     fig.add_trace(go.Scatter(x=[0], y=[0], mode='markers', marker=dict(size=20, color='orange', symbol='circle', line=dict(width=2, color='darkorange')), name='Sun', hovertemplate='Sun<extra></extra>'), row=1, col=1)
     fig.add_trace(go.Scatter(x=earth_x, y=earth_y, mode='lines', line=dict(color='lightgrey', width=1, dash='dash'), opacity=0.5, name='Earth orbit (full)', hoverinfo='skip'), row=1, col=1)
-    fig.add_trace(go.Scatter(x=sc_x, y=sc_y, mode='lines', line=dict(color='lightgrey', width=2), opacity=0.5, name=f'{spacecraft_name} trajectory (full)', hoverinfo='skip'), row=1, col=1)
+
+    # Add spacecraft trajectory with color based on angular separation (full trajectory, faded)
+    fig.add_trace(go.Scatter(x=sc_x, y=sc_y, mode='markers', marker=dict(size=3, color=trajectory_colors, opacity=0.3), name='Trajectory (colored by usefulness)', hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[f'{a:.1f}' for a in ang_sep], showlegend=True), row=1, col=1)
+
     fig.add_trace(go.Scatter(x=[], y=[], mode='lines', line=dict(color='blue', width=2), name='Earth orbit (selected)'), row=1, col=1)
-    fig.add_trace(go.Scatter(x=[], y=[], mode='lines+markers', line=dict(color='black', width=3), marker=dict(size=4, color='black'), name=f'{spacecraft_name} trajectory (selected)'), row=1, col=1)
+    fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=4, color=[], opacity=0.8), name=f'{spacecraft_name} trajectory (selected)', hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[]), row=1, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='green', symbol='circle', line=dict(width=2, color='darkgreen')), name='Start position'), row=1, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='red', symbol='circle', line=dict(width=2, color='darkred')), name='End position'), row=1, col=1)
-    # Add L1 markers for XY view - calculate L1 position for each Earth position
-    l1_x = earth_x + l1_distance_au * (0 - earth_x) / np.sqrt(earth_x**2 + earth_y**2)  # Towards Sun
+
+    # Add L1 markers for XY view
+    l1_x = earth_x + l1_distance_au * (0 - earth_x) / np.sqrt(earth_x**2 + earth_y**2)
     l1_y = earth_y + l1_distance_au * (0 - earth_y) / np.sqrt(earth_x**2 + earth_y**2)
     fig.add_trace(go.Scatter(x=l1_x, y=l1_y, mode='markers', marker=dict(size=8, color='purple', symbol='x'), opacity=0.3, name='L1 Points (full)', hoverinfo='skip'), row=1, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=10, color='purple', symbol='x', line=dict(width=2, color='indigo')), name='L1 Points (selected)'), row=1, col=1)
 
-
     # XZ Plot (subplot 1,2) - Traces 9-17
     fig.add_trace(go.Scatter(x=[0], y=[0], mode='markers', marker=dict(size=20, color='orange', symbol='circle', line=dict(width=2, color='darkorange')), showlegend=False, hovertemplate='Sun<extra></extra>'), row=1, col=2)
     fig.add_trace(go.Scatter(x=earth_x, y=earth_z, mode='lines', line=dict(color='lightgrey', width=1, dash='dash'), opacity=0.5, showlegend=False, hoverinfo='skip'), row=1, col=2)
-    fig.add_trace(go.Scatter(x=sc_x, y=sc_z, mode='lines', line=dict(color='lightgrey', width=2), opacity=0.5, showlegend=False, hoverinfo='skip'), row=1, col=2)
+    fig.add_trace(go.Scatter(x=sc_x, y=sc_z, mode='markers', marker=dict(size=3, color=trajectory_colors, opacity=0.3), showlegend=False, hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[f'{a:.1f}' for a in ang_sep]), row=1, col=2)
     fig.add_trace(go.Scatter(x=[], y=[], mode='lines', line=dict(color='blue', width=2), showlegend=False), row=1, col=2)
-    fig.add_trace(go.Scatter(x=[], y=[], mode='lines+markers', line=dict(color='black', width=3), marker=dict(size=4, color='black'), showlegend=False), row=1, col=2)
+    fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=4, color=[], opacity=0.8), showlegend=False, hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[]), row=1, col=2)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='green', symbol='circle', line=dict(width=2, color='darkgreen')), showlegend=False), row=1, col=2)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='red', symbol='circle', line=dict(width=2, color='darkred')), showlegend=False), row=1, col=2)
+
     # L1 markers for XZ view
     l1_z = earth_z  # L1 stays in Earth's orbital plane
     fig.add_trace(go.Scatter(x=l1_x, y=l1_z, mode='markers', marker=dict(size=8, color='purple', symbol='x'), opacity=0.3, showlegend=False, hoverinfo='skip'), row=1, col=2)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=10, color='purple', symbol='x'), showlegend=False), row=1, col=2)
-    fig.update_xaxes(range=[-1, 1], row=1, col=1)
+
     # YZ Plot (subplot 2,1) - Traces 18-26
     fig.add_trace(go.Scatter(x=[0], y=[0], mode='markers', marker=dict(size=20, color='orange', symbol='circle', line=dict(width=2, color='darkorange')), showlegend=False, hovertemplate='Sun<extra></extra>'), row=2, col=1)
     fig.add_trace(go.Scatter(x=earth_y, y=earth_z, mode='lines', line=dict(color='lightgrey', width=1, dash='dash'), opacity=0.5, showlegend=False, hoverinfo='skip'), row=2, col=1)
-    fig.add_trace(go.Scatter(x=sc_y, y=sc_z, mode='lines', line=dict(color='lightgrey', width=2), opacity=0.5, showlegend=False, hoverinfo='skip'), row=2, col=1)
+    fig.add_trace(go.Scatter(x=sc_y, y=sc_z, mode='markers', marker=dict(size=3, color=trajectory_colors, opacity=0.3), showlegend=False, hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[f'{a:.1f}' for a in ang_sep]), row=2, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='lines', line=dict(color='blue', width=2), showlegend=False), row=2, col=1)
-    fig.add_trace(go.Scatter(x=[], y=[], mode='lines+markers', line=dict(color='black', width=3), marker=dict(size=4, color='black'), showlegend=False), row=2, col=1)
+    fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=4, color=[], opacity=0.8), showlegend=False, hovertemplate='Angular Separation: %{text}°<extra></extra>', text=[]), row=2, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='green', symbol='circle', line=dict(width=2, color='darkgreen')), showlegend=False), row=2, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=12, color='red', symbol='circle', line=dict(width=2, color='darkred')), showlegend=False), row=2, col=1)
+
     # L1 markers for YZ view
     fig.add_trace(go.Scatter(x=l1_y, y=l1_z, mode='markers', marker=dict(size=8, color='purple', symbol='x'), opacity=0.3, showlegend=False, hoverinfo='skip'), row=2, col=1)
     fig.add_trace(go.Scatter(x=[], y=[], mode='markers', marker=dict(size=10, color='purple', symbol='x'), showlegend=False), row=2, col=1)
 
-    # Distance Plot (subplot 2,2) - Traces 27-28
+    # Distance Plot (subplot 2,2) - Traces 27-30 (back to original without angular separation)
     fig.add_trace(go.Scatter(x=days, y=sc_distances, mode='lines', line=dict(color='lightgrey', width=2), opacity=0.5, name=f'{spacecraft_name} distance (full)', hoverinfo='skip'), row=2, col=2)
     fig.add_trace(go.Scatter(x=days, y=earth_distances, mode='lines', line=dict(color='lightgrey', width=1, dash='dash'), opacity=0.3, name='Earth distance (full)', hoverinfo='skip'), row=2, col=2)
     fig.add_trace(go.Scatter(x=[], y=[], mode='lines+markers', line=dict(color='black', width=3), marker=dict(size=4, color='black'), name=f'{spacecraft_name} distance (selected)'), row=2, col=2)
@@ -397,9 +472,28 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
 
     # Update layout
     fig.update_layout(
-        title=f'{spacecraft_name} Interactive Trajectory<br>{first_date_str} to {last_date_str}',
+        title=f'{spacecraft_name} Interactive Trajectory (Color-coded by Angular Separation)<br>{first_date_str} to {last_date_str}',
         showlegend=True,
         height=1200
+    )
+
+    # Add color legend as annotations
+    color_legend_text = (
+        "🔵 Excellent (≤5°) | "
+        "🟢 Good/Useful (5-20°) | "
+        "🟠 Poor (20-30°) | "
+        "🔴 Not Useful (>30°)"
+    )
+
+    fig.add_annotation(
+        x=0.5, y=1.02,
+        xref='paper', yref='paper',
+        text=f"<b>Trajectory Color Code for Earth Space Weather Prediction:</b> {color_legend_text}",
+        showarrow=False,
+        font=dict(size=12),
+        bgcolor="rgba(255,255,255,0.8)",
+        bordercolor="black",
+        borderwidth=1
     )
 
     # Update axes with fixed ranges and labels
@@ -410,14 +504,14 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
     fig.update_xaxes(range=[-1.2, 1.2], title_text="Y (AU)", scaleanchor="y3", scaleratio=1, row=2, col=1)
     fig.update_yaxes(range=[-1.2, 1.2], title_text="Z (AU)", row=2, col=1)
     fig.update_xaxes(title_text="Days from Start", row=2, col=2)
-    fig.update_yaxes(title_text="Distance (AU)", row=2, col=2)
+    fig.update_yaxes(title_text="Distance from Sun (AU)", row=2, col=2)
 
-    # Create HTML with corrected JavaScript
+    # Create HTML with fixed tab structure
     html_template = f"""
     <!DOCTYPE html>
     <html>
     <head>
-        <title>SPICE Trajectory Explorer</title>
+        <title>SPICE Trajectory Explorer for Space Weather</title>
         <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
         <link rel="stylesheet" href="https://code.jquery.com/ui/1.12.1/themes/ui-lightness/jquery-ui.css">
         <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
@@ -504,6 +598,15 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                 border: 1px solid #27ae60;
             }}
 
+            .usefulness-guide {{
+                background: linear-gradient(135deg, #e74c3c, #3498db);
+                color: white;
+                padding: 15px;
+                border-radius: 8px;
+                margin: 15px 0;
+                font-size: 14px;
+            }}
+
             .l1-description {{
                 background: linear-gradient(135deg, #667eea, #764ba2);
                 color: white;
@@ -534,6 +637,15 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
 
             .3d-description h3 {{ margin: 0 0 10px 0; }}
             .3d-description p {{ margin: 5px 0; opacity: 0.9; }}
+
+            .distance-plot-info {{
+                background: linear-gradient(135deg, #2c3e50, #3498db);
+                color: white;
+                padding: 15px;
+                border-radius: 8px;
+                margin: 15px 0;
+                font-size: 14px;
+            }}
         </style>
     </head>
     <body>
@@ -550,12 +662,7 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
             </div>
 
             <div id="deep-space" class="tab-content active">
-                <div class="l1-info-box">
-                    <strong>🟣 Purple X markers</strong> show the approximate L1 Lagrange point positions (~1.5 million km sunward from Earth).
-                    L1 is a gravitationally stable point where spacecraft can "hover" between Earth and Sun with minimal fuel requirements.
-                </div>
 
-                <!-- Add orbital plane view guide -->
                 <div style="background: linear-gradient(135deg, #3498db, #2c3e50); color: white; padding: 15px; border-radius: 8px; margin: 15px 0; font-size: 14px;">
                     <strong>🛰️ Orbital Plane Views Guide:</strong><br>
                     <strong>• XY View:</strong> Top-down view of the solar system (ecliptic plane) - shows orbital shapes and relative positions<br>
@@ -584,9 +691,18 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
 
             <div id="l1-missions" class="tab-content">
                 <div class="l1-description">
-                    <h3>🛰️ {spacecraft_name} - L1 Mission Geocentric View</h3>
+                    <h3>🛰️ {spacecraft_name} - Geocentric View</h3>
                     <p>This view shows the spacecraft position relative to Earth in a geocentric coordinate system.</p>
-                    <p>For L1 missions, this perspective reveals the small orbital motions around the Lagrange point.</p>
+                    <p>Colors based on Moon-Sun angular separation for lunar occultation studies.</p>
+                </div>
+
+                <div class="usefulness-guide">
+                    <strong>🎨 Trajectory Color Coding by Moon-Sun Separation (Lunar Studies):</strong><br>
+                    <strong>🔵 Blue (Excellent):</strong> Angular separation ≤ 5° - Optimal for lunar occultation/eclipse studies<br>
+                    <strong>🟢 Green (Good/Useful):</strong> Angular separation 5-20° - Good for comparative lunar studies<br>
+                    <strong>🟠 Orange (Poor):</strong> Angular separation 20-30° - Limited lunar correlation<br>
+                    <strong>🔴 Red (Not Useful):</strong> Angular separation > 30° - No lunar effects<br>
+                    Distance plot shows spacecraft distance from Earth over time.
                 </div>
 
                 <div class="slider-container">
@@ -635,15 +751,18 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
 
         <script>
             function showTab(tabName) {{
+                // Remove active class from all tabs and buttons
                 const tabs = document.querySelectorAll('.tab-content');
                 tabs.forEach(tab => tab.classList.remove('active'));
 
                 const buttons = document.querySelectorAll('.tab-button');
                 buttons.forEach(button => button.classList.remove('active'));
 
+                // Add active class to selected tab and button
                 document.getElementById(tabName).classList.add('active');
                 event.target.classList.add('active');
 
+                // Initialize plots if they haven't been initialized yet
                 if (tabName === 'l1-missions' && !window.l1Initialized) {{
                     initializeL1Plot();
                     window.l1Initialized = true;
@@ -654,16 +773,39 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                 }}
             }}
 
-            // Data
+            // Data with angular separation
             const data = {{
                 sc_x: {sc_x.tolist()}, sc_y: {sc_y.tolist()}, sc_z: {sc_z.tolist()},
                 earth_x: {earth_x.tolist()}, earth_y: {earth_y.tolist()}, earth_z: {earth_z.tolist()},
                 sc_distances: {sc_distances.tolist()}, earth_distances: {earth_distances.tolist()},
+                ang_sep: {ang_sep.tolist()},
+                moon_sun_ang_sep: {moon_sun_ang_sep.tolist()},
+                trajectory_colors: {trajectory_colors},
+                geocentric_trajectory_colors: {geocentric_trajectory_colors},
                 dates: {[d.strftime('%Y-%m-%d') for d in dates]},
                 n_points: {len(data)},
                 sc_geo_x: {sc_geo_x.tolist()}, sc_geo_y: {sc_geo_y.tolist()}, sc_geo_z: {sc_geo_z.tolist()},
+                moon_geo_x: {moon_geo_x.tolist()}, moon_geo_y: {moon_geo_y.tolist()}, moon_geo_z: {moon_geo_z.tolist()},
                 l1_x: {l1_x.tolist()}, l1_y: {l1_y.tolist()}, l1_z: {l1_z.tolist()}
             }};
+
+            // Helper function to get color array for a range
+            function getColorArray(start, end) {{
+                return data.trajectory_colors.slice(start, end + 1);
+            }}
+
+            function getGeoColorArray(start, end) {{
+                return data.geocentric_trajectory_colors.slice(start, end + 1);
+            }}
+
+            // Helper function to get angular separation array for a range
+            function getAngSepArray(start, end) {{
+                return data.ang_sep.slice(start, end + 1).map(a => a.toFixed(1));
+            }}
+
+            function getMoonSunAngSepArray(start, end) {{
+                return data.moon_sun_ang_sep.slice(start, end + 1).map(a => a.toFixed(1));
+            }}
 
             let start_idx = 0, end_idx = data.n_points - 1;
             let l1_start_idx = 0, l1_end_idx = data.n_points - 1;
@@ -746,36 +888,62 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                     days: Array.from({{length: end - start + 1}}, (_, i) => start + i),
                     l1_x: data.l1_x.slice(start, end + 1),
                     l1_y: data.l1_y.slice(start, end + 1),
-                    l1_z: data.l1_z.slice(start, end + 1)
+                    l1_z: data.l1_z.slice(start, end + 1),
+                    colors: getColorArray(start, end),
+                    ang_sep_text: getAngSepArray(start, end),
+                    ang_sep_selected: data.ang_sep.slice(start, end + 1)
                 }};
 
-                // Update traces - now including L1 markers
-                // XY: 3,4,5,6,8  XZ: 12,13,14,15,17  YZ: 21,22,23,24,26  Distance: 29,30
+                // Update traces with color-coded markers
+                // XY: traces 3,4,5,6,8  XZ: traces 12,13,14,15,17  YZ: traces 21,22,23,24,26  Distance: traces 29,30
                 const updates = {{
                     x: [
                         selected.earth_x, selected.sc_x, [data.sc_x[start]], [data.sc_x[end]], selected.l1_x,  // XY
                         selected.earth_x, selected.sc_x, [data.sc_x[start]], [data.sc_x[end]], selected.l1_x,  // XZ
                         selected.earth_y, selected.sc_y, [data.sc_y[start]], [data.sc_y[end]], selected.l1_y,  // YZ
-                        selected.days, selected.days  // Distance
+                        selected.days, selected.days  // Distance plot (only 2 traces now)
                     ],
                     y: [
                         selected.earth_y, selected.sc_y, [data.sc_y[start]], [data.sc_y[end]], selected.l1_y,  // XY
                         selected.earth_z, selected.sc_z, [data.sc_z[start]], [data.sc_z[end]], selected.l1_z,  // XZ
                         selected.earth_z, selected.sc_z, [data.sc_z[start]], [data.sc_z[end]], selected.l1_z,  // YZ
-                        selected.sc_distances, selected.earth_distances  // Distance
+                        selected.sc_distances, selected.earth_distances  // Distance plot
+                    ],
+                    'marker.color': [
+                        undefined, selected.colors, undefined, undefined, undefined,  // XY
+                        undefined, selected.colors, undefined, undefined, undefined,  // XZ
+                        undefined, selected.colors, undefined, undefined, undefined,  // YZ
+                        undefined, undefined  // Distance plot
+                    ],
+                    text: [
+                        undefined, selected.ang_sep_text, undefined, undefined, undefined,  // XY
+                        undefined, selected.ang_sep_text, undefined, undefined, undefined,  // XZ
+                        undefined, selected.ang_sep_text, undefined, undefined, undefined,  // YZ
+                        undefined, undefined  // Distance plot
                     ]
                 }};
 
                 const trace_indices = [3,4,5,6,8, 12,13,14,15,17, 21,22,23,24,26, 29,30];
                 Plotly.restyle('plotly-div', updates, trace_indices);
 
+                // Calculate usefulness statistics
+                const excellent = selected.ang_sep_selected.filter(a => a <= 5).length;
+                const good = selected.ang_sep_selected.filter(a => a > 5 && a <= 20).length;
+                const poor = selected.ang_sep_selected.filter(a => a > 20 && a <= 30).length;
+                const notUseful = selected.ang_sep_selected.filter(a => a > 30).length;
+                const total = selected.ang_sep_selected.length;
+
                 document.getElementById('info').innerHTML =
-                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points) | 🚀 Mission: {spacecraft_name} | 🟣 L1 points shown`;
+                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points)<br>` +
+                    `🎨 Usefulness: 🔵${{excellent}} (${{(excellent/total*100).toFixed(1)}}%) | ` +
+                    `🟢${{good}} (${{(good/total*100).toFixed(1)}}%) | ` +
+                    `🟠${{poor}} (${{(poor/total*100).toFixed(1)}}%) | ` +
+                    `🔴${{notUseful}} (${{(notUseful/total*100).toFixed(1)}}%)`;
             }}
 
             function initializeL1Plot() {{
                 const l1Layout = {{
-                    title: '{spacecraft_name} L1 Mission - Geocentric View<br>{first_date_str} to {last_date_str}',
+                    title: '{spacecraft_name} Geocentric View (Color-coded by Moon-Sun Separation)<br>{first_date_str} to {last_date_str}',
                     showlegend: true,
                     height: 900,
                     annotations: [
@@ -789,26 +957,32 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                 const l1Traces = [
                     // XY plot
                     {{x: [0], y: [0], mode: 'markers', marker: {{size: 20, color: 'blue', symbol: 'circle'}}, name: 'Earth', xaxis: 'x', yaxis: 'y'}},
+                    {{x: data.moon_geo_x, y: data.moon_geo_y, mode: 'markers', marker: {{size: 2, color: 'silver', opacity: 0.3}}, name: 'Moon orbit (full)', xaxis: 'x', yaxis: 'y', hoverinfo: 'skip'}},
                     {{x: [-{geo_xy_range}, {geo_xy_range}], y: [0, 0], mode: 'lines', line: {{color: 'orange', width: 2, dash: 'dash'}}, name: 'Sun-Earth Line', xaxis: 'x', yaxis: 'y'}},
-                    {{x: data.sc_geo_x, y: data.sc_geo_y, mode: 'lines', line: {{color: 'lightgrey', width: 2}}, opacity: 0.5, name: '{spacecraft_name} trajectory (full)', xaxis: 'x', yaxis: 'y', hoverinfo: 'skip'}},
-                    {{x: [], y: [], mode: 'lines+markers', line: {{color: 'red', width: 3}}, marker: {{size: 4, color: 'red'}}, name: '{spacecraft_name} trajectory (selected)', xaxis: 'x', yaxis: 'y'}},
+                    {{x: data.sc_geo_x, y: data.sc_geo_y, mode: 'markers', marker: {{size: 3, color: data.geocentric_trajectory_colors, opacity: 0.3}}, name: 'Trajectory (Moon-Sun colored)', xaxis: 'x', yaxis: 'y', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: data.moon_sun_ang_sep.map(a => a.toFixed(1))}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 4, color: [], opacity: 0.8}}, name: '{spacecraft_name} trajectory (selected)', xaxis: 'x', yaxis: 'y', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: []}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'green', symbol: 'circle'}}, name: 'Start position', xaxis: 'x', yaxis: 'y'}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'red', symbol: 'circle'}}, name: 'End position', xaxis: 'x', yaxis: 'y'}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 8, color: 'silver', symbol: 'circle'}}, name: 'Moon (selected)', xaxis: 'x', yaxis: 'y'}},
 
                     // XZ plot
                     {{x: [0], y: [0], mode: 'markers', marker: {{size: 20, color: 'blue'}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
+                    {{x: data.moon_geo_x, y: data.moon_geo_z, mode: 'markers', marker: {{size: 2, color: 'silver', opacity: 0.3}}, showlegend: false, xaxis: 'x2', yaxis: 'y2', hoverinfo: 'skip'}},
                     {{x: [-{geo_xz_range}, {geo_xz_range}], y: [0, 0], mode: 'lines', line: {{color: 'orange', width: 2, dash: 'dash'}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
-                    {{x: data.sc_geo_x, y: data.sc_geo_z, mode: 'lines', line: {{color: 'lightgrey', width: 2}}, opacity: 0.5, showlegend: false, xaxis: 'x2', yaxis: 'y2', hoverinfo: 'skip'}},
-                    {{x: [], y: [], mode: 'lines+markers', line: {{color: 'red', width: 3}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
+                    {{x: data.sc_geo_x, y: data.sc_geo_z, mode: 'markers', marker: {{size: 3, color: data.geocentric_trajectory_colors, opacity: 0.3}}, showlegend: false, xaxis: 'x2', yaxis: 'y2', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: data.moon_sun_ang_sep.map(a => a.toFixed(1))}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 4, color: [], opacity: 0.8}}, showlegend: false, xaxis: 'x2', yaxis: 'y2', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: []}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'green'}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'red'}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 8, color: 'silver'}}, showlegend: false, xaxis: 'x2', yaxis: 'y2'}},
 
                     // YZ plot
                     {{x: [0], y: [0], mode: 'markers', marker: {{size: 20, color: 'blue'}}, showlegend: false, xaxis: 'x3', yaxis: 'y3'}},
-                    {{x: data.sc_geo_y, y: data.sc_geo_z, mode: 'lines', line: {{color: 'lightgrey', width: 2}}, opacity: 0.5, showlegend: false, xaxis: 'x3', yaxis: 'y3', hoverinfo: 'skip'}},
-                    {{x: [], y: [], mode: 'lines+markers', line: {{color: 'red', width: 3}}, showlegend: false, xaxis: 'x3', yaxis: 'y3'}},
+                    {{x: data.moon_geo_y, y: data.moon_geo_z, mode: 'markers', marker: {{size: 2, color: 'silver', opacity: 0.3}}, showlegend: false, xaxis: 'x3', yaxis: 'y3', hoverinfo: 'skip'}},
+                    {{x: data.sc_geo_y, y: data.sc_geo_z, mode: 'markers', marker: {{size: 3, color: data.geocentric_trajectory_colors, opacity: 0.3}}, showlegend: false, xaxis: 'x3', yaxis: 'y3', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: data.moon_sun_ang_sep.map(a => a.toFixed(1))}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 4, color: [], opacity: 0.8}}, showlegend: false, xaxis: 'x3', yaxis: 'y3', hovertemplate: 'Moon-Sun Sep: %{{text}}°<extra></extra>', text: []}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'green'}}, showlegend: false, xaxis: 'x3', yaxis: 'y3'}},
                     {{x: [], y: [], mode: 'markers', marker: {{size: 12, color: 'red'}}, showlegend: false, xaxis: 'x3', yaxis: 'y3'}},
+                    {{x: [], y: [], mode: 'markers', marker: {{size: 8, color: 'silver'}}, showlegend: false, xaxis: 'x3', yaxis: 'y3'}},
 
                     // Distance plot
                     {{x: Array.from({{length: data.n_points}}, (_, i) => i), y: data.sc_geo_x.map((x, i) => Math.sqrt(x*x + data.sc_geo_y[i]*data.sc_geo_y[i] + data.sc_geo_z[i]*data.sc_geo_z[i])), mode: 'lines', line: {{color: 'lightgrey', width: 2}}, opacity: 0.5, name: 'Distance from Earth (full)', xaxis: 'x4', yaxis: 'y4', hoverinfo: 'skip'}},
@@ -836,6 +1010,12 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                     sc_geo_x: data.sc_geo_x.slice(start, end + 1),
                     sc_geo_y: data.sc_geo_y.slice(start, end + 1),
                     sc_geo_z: data.sc_geo_z.slice(start, end + 1),
+                    moon_geo_x: data.moon_geo_x.slice(start, end + 1),
+                    moon_geo_y: data.moon_geo_y.slice(start, end + 1),
+                    moon_geo_z: data.moon_geo_z.slice(start, end + 1),
+                    colors: getGeoColorArray(start, end),
+                    moon_sun_sep_text: getMoonSunAngSepArray(start, end),
+                    moon_sun_sep_selected: data.moon_sun_ang_sep.slice(start, end + 1),
                     days: Array.from({{length: end - start + 1}}, (_, i) => start + i)
                 }};
 
@@ -845,24 +1025,47 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
 
                 const l1Updates = {{
                     x: [
-                        selected.sc_geo_x, [data.sc_geo_x[start]], [data.sc_geo_x[end]],  // XY
-                        selected.sc_geo_x, [data.sc_geo_x[start]], [data.sc_geo_x[end]],  // XZ
-                        selected.sc_geo_y, [data.sc_geo_y[start]], [data.sc_geo_y[end]],  // YZ
+                        selected.sc_geo_x, [data.sc_geo_x[start]], [data.sc_geo_x[end]], [selected.moon_geo_x[0]],  // XY
+                        selected.sc_geo_x, [data.sc_geo_x[start]], [data.sc_geo_x[end]], [selected.moon_geo_x[0]],  // XZ
+                        selected.sc_geo_y, [data.sc_geo_y[start]], [data.sc_geo_y[end]], [selected.moon_geo_y[0]],  // YZ
                         selected.days  // Distance
                     ],
                     y: [
-                        selected.sc_geo_y, [data.sc_geo_y[start]], [data.sc_geo_y[end]],  // XY
-                        selected.sc_geo_z, [data.sc_geo_z[start]], [data.sc_geo_z[end]],  // XZ
-                        selected.sc_geo_z, [data.sc_geo_z[start]], [data.sc_geo_z[end]],  // YZ
+                        selected.sc_geo_y, [data.sc_geo_y[start]], [data.sc_geo_y[end]], [selected.moon_geo_y[0]],  // XY
+                        selected.sc_geo_z, [data.sc_geo_z[start]], [data.sc_geo_z[end]], [selected.moon_geo_z[0]],  // XZ
+                        selected.sc_geo_z, [data.sc_geo_z[start]], [data.sc_geo_z[end]], [selected.moon_geo_z[0]],  // YZ
                         earth_distances  // Distance
+                    ],
+                    'marker.color': [
+                        selected.colors, undefined, undefined, undefined,  // XY
+                        selected.colors, undefined, undefined, undefined,  // XZ
+                        selected.colors, undefined, undefined, undefined,  // YZ
+                        undefined  // Distance
+                    ],
+                    text: [
+                        selected.moon_sun_sep_text, undefined, undefined, undefined,  // XY
+                        selected.moon_sun_sep_text, undefined, undefined, undefined,  // XZ
+                        selected.moon_sun_sep_text, undefined, undefined, undefined,  // YZ
+                        undefined  // Distance
                     ]
                 }};
 
-                const l1TraceIndices = [3,4,5, 9,10,11, 14,15,16, 18];
+                const l1TraceIndices = [4,5,6,7, 12,13,14,15, 19,20,21,22, 24];
                 Plotly.restyle('l1-plotly-div', l1Updates, l1TraceIndices);
 
+                // Calculate usefulness statistics for geocentric view
+                const excellent = selected.moon_sun_sep_selected.filter(a => a <= 5).length;
+                const good = selected.moon_sun_sep_selected.filter(a => a > 5 && a <= 20).length;
+                const poor = selected.moon_sun_sep_selected.filter(a => a > 20 && a <= 30).length;
+                const notUseful = selected.moon_sun_sep_selected.filter(a => a > 30).length;
+                const total = selected.moon_sun_sep_selected.length;
+
                 document.getElementById('l1-info').innerHTML =
-                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points) | 🛰️ Mission: {spacecraft_name} (Geocentric View)`;
+                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points)<br>` +
+                    `🌙 Moon-Sun Separation: 🔵${{excellent}} (${{(excellent/total*100).toFixed(1)}}%) | ` +
+                    `🟢${{good}} (${{(good/total*100).toFixed(1)}}%) | ` +
+                    `🟠${{poor}} (${{(poor/total*100).toFixed(1)}}%) | ` +
+                    `🔴${{notUseful}} (${{(notUseful/total*100).toFixed(1)}}%)`;
             }}
 
             function initialize3DPlot() {{
@@ -889,15 +1092,15 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                         name: 'Earth orbit (full)',
                         hoverinfo: 'skip'
                     }},
-                    // Spacecraft trajectory (full)
+                    // Spacecraft trajectory (full) with colors
                     {{
                         type: 'scatter3d',
                         x: data.sc_x, y: data.sc_y, z: data.sc_z,
-                        mode: 'lines',
-                        line: {{color: 'lightgray', width: 4}},
-                        opacity: 0.4,
+                        mode: 'markers',
+                        marker: {{size: 3, color: data.trajectory_colors, opacity: 0.4}},
                         name: '{spacecraft_name} trajectory (full)',
-                        hoverinfo: 'skip'
+                        hovertemplate: 'Angular Separation: %{{text}}°<extra></extra>',
+                        text: data.ang_sep.map(a => a.toFixed(1))
                     }},
                     // Earth orbit (selected)
                     {{
@@ -912,10 +1115,11 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                     {{
                         type: 'scatter3d',
                         x: [], y: [], z: [],
-                        mode: 'lines+markers',
-                        line: {{color: 'red', width: 6}},
-                        marker: {{size: 4, color: 'red'}},
-                        name: '{spacecraft_name} trajectory (selected)'
+                        mode: 'markers',
+                        marker: {{size: 5, color: [], opacity: 0.8}},
+                        name: '{spacecraft_name} trajectory (selected)',
+                        hovertemplate: 'Angular Separation: %{{text}}°<extra></extra>',
+                        text: []
                     }},
                     // Earth positions
                     {{
@@ -968,7 +1172,7 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                 ];
 
                 const threeDLayout = {{
-                    title: '{spacecraft_name} 3D Interactive Trajectory<br>{first_date_str} to {last_date_str}',
+                    title: '{spacecraft_name} 3D Interactive Trajectory (Color-coded by Sun-Spacecraft Angular Separation)<br>{first_date_str} to {last_date_str}',
                     scene: {{
                         xaxis: {{title: 'X (AU)', range: [-maxRange, maxRange]}},
                         yaxis: {{title: 'Y (AU)', range: [-maxRange, maxRange]}},
@@ -1001,7 +1205,9 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                     earth_z: data.earth_z.slice(start, end + 1),
                     l1_x: data.l1_x.slice(start, end + 1),
                     l1_y: data.l1_y.slice(start, end + 1),
-                    l1_z: data.l1_z.slice(start, end + 1)
+                    l1_z: data.l1_z.slice(start, end + 1),
+                    colors: getColorArray(start, end),
+                    ang_sep_text: getAngSepArray(start, end)
                 }};
 
                 const threeDUpdates = {{
@@ -1031,14 +1237,36 @@ def plot_trajectory_interactive(data, spacecraft_name, first_date_str, last_date
                         [data.sc_z[start]],
                         [data.sc_z[end]],
                         selected.l1_z
+                    ],
+                    'marker.color': [
+                        undefined,
+                        selected.colors,
+                        undefined, undefined, undefined, undefined, undefined
+                    ],
+                    text: [
+                        undefined,
+                        selected.ang_sep_text,
+                        undefined, undefined, undefined, undefined, undefined
                     ]
                 }};
 
                 const threeDTraceIndices = [3, 4, 5, 6, 7, 8, 10];
                 Plotly.restyle('3d-plotly-div', threeDUpdates, threeDTraceIndices);
 
+                // Calculate usefulness statistics for 3D view
+                const selected_ang_sep = data.ang_sep.slice(start, end + 1);
+                const excellent = selected_ang_sep.filter(a => a <= 5).length;
+                const good = selected_ang_sep.filter(a => a > 5 && a <= 20).length;
+                const poor = selected_ang_sep.filter(a => a > 20 && a <= 30).length;
+                const notUseful = selected_ang_sep.filter(a => a > 30).length;
+                const total = selected_ang_sep.length;
+
                 document.getElementById('3d-info').innerHTML =
-                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points) | 🌌 3D View: {spacecraft_name} | 🟣 L1 points included`;
+                    `📊 Selected: ${{data.dates[start]}} to ${{data.dates[end]}} (${{end-start+1}} points)<br>` +
+                    `🎨 Usefulness: 🔵${{excellent}} (${{(excellent/total*100).toFixed(1)}}%) | ` +
+                    `🟢${{good}} (${{(good/total*100).toFixed(1)}}%) | ` +
+                    `🟠${{poor}} (${{(poor/total*100).toFixed(1)}}%) | ` +
+                    `🔴${{notUseful}} (${{(notUseful/total*100).toFixed(1)}}%)`;
             }}
         </script>
     </body>
