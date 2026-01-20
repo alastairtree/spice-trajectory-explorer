@@ -140,7 +140,7 @@ def generate_demo_mag_data(start_date, end_date):
     return data_rtn, mag_rtn, time_rtn, data_gse, mag_gse, time_gse
 
 
-def assess_space_weather_usefulness(data, mag_data, ang_sep):
+def assess_space_weather_usefulness(data, mag_data, ang_sep, mag_data_rtn=None):
     """
     Assess if Solar Orbiter data is useful for space weather prediction.
 
@@ -154,17 +154,20 @@ def assess_space_weather_usefulness(data, mag_data, ang_sep):
         'gse_z_significant': False,
         'max_field': 0,
         'avg_field': 0,
-        'gse_z_max': 0
+        'gse_z_max': 0,
+        'southward_event': False,
+        'min_bz': 0,
+        'min_bn': 0
     }
 
     if ang_sep is not None and len(ang_sep) > 0:
         # Remove NaN values before calculation
         valid_ang_sep = ang_sep[~np.isnan(ang_sep)]
         if len(valid_ang_sep) > 0:
-            avg_ang_sep = np.mean(valid_ang_sep)
-            assessment['angular_separation'] = avg_ang_sep
+            min_sep = np.min(valid_ang_sep)
+            assessment['angular_separation'] = min_sep
             # Solar Orbiter is useful if angular separation is < 20 degrees
-            assessment['is_useful'] = avg_ang_sep < 20
+            assessment['is_useful'] = min_sep < 20
 
     if mag_data is not None and len(mag_data) > 0:
         # Remove NaN values before calculation
@@ -177,10 +180,25 @@ def assess_space_weather_usefulness(data, mag_data, ang_sep):
     # Check GSE Z component (assuming data is in format [Bx, By, Bz, ...])
     if data is not None and len(data) > 0 and data.shape[1] >= 3:
         # Remove NaN values before calculation
-        valid_gse_z = data[:, 2][~np.isnan(data[:, 2])]
-        if len(valid_gse_z) > 0:
-            assessment['gse_z_max'] = np.max(np.abs(valid_gse_z))
+        bz = data[:, 2]
+        valid_bz = bz[~np.isnan(bz)]
+        if len(valid_bz) > 0:
+            assessment['gse_z_max'] = np.max(np.abs(valid_bz))
             assessment['gse_z_significant'] = assessment['gse_z_max'] > 20  # nT
+            assessment['min_bz'] = np.min(valid_bz)
+            # Check for southward Bz < -20 nT
+            if np.any(valid_bz < -20):
+                assessment['southward_event'] = True
+
+    # Check RTN Bn component for southward events
+    if mag_data_rtn is not None and len(mag_data_rtn) > 0 and mag_data_rtn.shape[1] >= 3:
+        bn = mag_data_rtn[:, 2]
+        valid_bn = bn[~np.isnan(bn)]
+        if len(valid_bn) > 0:
+            assessment['min_bn'] = np.min(valid_bn)
+            # Check for southward Bn < -20 nT
+            if np.any(valid_bn < -20):
+                assessment['southward_event'] = True
 
     return assessment
 
@@ -228,8 +246,26 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
     dot_product = np.clip(dot_product, -1.0, 1.0)
     ang_sep = np.degrees(np.arccos(dot_product))
 
+    # Calculate longitude and latitude separations for boresight view
+    # Convert to spherical coordinates
+    # Earth's view: looking from Earth towards Sun (Sun at origin)
+    # Spacecraft position relative to Sun-Earth line
+    earth_dist = np.linalg.norm(earth_sun_vec, axis=1)
+    sc_dist = np.linalg.norm(sc_sun_vec, axis=1)
+
+    # Calculate angular separations in longitude and latitude
+    # Using spherical coordinates from Earth's perspective
+    # Longitude: angle in XY plane
+    long_sep = np.degrees(np.arctan2(sc_sun_vec[:, 1] - earth_sun_vec[:, 1],
+                                      sc_sun_vec[:, 0] - earth_sun_vec[:, 0]))
+    # Latitude: angle from XY plane
+    sc_z_from_earth = sc_sun_vec[:, 2] - earth_sun_vec[:, 2]
+    sc_xy_dist = np.sqrt((sc_sun_vec[:, 0] - earth_sun_vec[:, 0])**2 +
+                         (sc_sun_vec[:, 1] - earth_sun_vec[:, 1])**2)
+    lat_sep = np.degrees(np.arctan2(sc_z_from_earth, sc_xy_dist))
+
     # Assess space weather usefulness
-    assessment = assess_space_weather_usefulness(mag_data_gse, mag_mag_gse, ang_sep)
+    assessment = assess_space_weather_usefulness(mag_data_gse, mag_mag_gse, ang_sep, mag_data_rtn)
 
     # Color mapping based on angular separation
     def get_color_array(angles):
@@ -413,6 +449,15 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
                 </div>
             </div>
             <div class="summary-item">
+                <div class="summary-label">Southward Field Event:</div>
+                <div class="{'status-yes' if assessment['southward_event'] else 'status-no'}">
+                    {'✓ SOUTHWARD >20 nT' if assessment['southward_event'] else '○ No Strong Southward'}
+                </div>
+                <div style="margin-top: 5px; font-size: 14px;">
+                    Min Bz: {assessment['min_bz']:.1f} nT | Min Bn: {assessment['min_bn']:.1f} nT
+                </div>
+            </div>
+            <div class="summary-item">
                 <div class="summary-label">Magnetic Field Strength:</div>
                 <div class="{'status-yes' if assessment['high_field'] else 'status-no'}">
                     {'✓ HIGH FIELD DETECTED' if assessment['high_field'] else '○ Normal Field'}
@@ -433,31 +478,63 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
         </div>
     </div>
 
-    <div class="container">
+    <div class="container" style="grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 15px;">
         <div class="plot-container">
-            <div id="orbit-plot"></div>
-            <div class="time-slider-container" style="margin-top: 20px; padding: 15px; background: #f9f9f9; border-radius: 8px;">
-                <div class="slider-label">📅 Time Selection</div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; color: #999; margin-bottom: 5px;">
-                    <span>{trajectory_dates[0].strftime('%d %b %Y')}</span>
-                    <span>{trajectory_dates[-1].strftime('%d %b %Y')}</span>
+            <div style="display: grid; grid-template-columns: 1fr 160px; gap: 15px;">
+                <div id="orbit-plot"></div>
+                <div style="padding: 15px; background: #f9f9f9; border-radius: 8px; height: fit-content;">
+                    <div style="font-weight: bold; margin-bottom: 10px; font-size: 13px; color: #333;">🎨 Legend</div>
+                    <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <div style="width: 16px; height: 16px; background: rgb(0, 102, 255); border-radius: 2px; flex-shrink: 0;"></div>
+                            <span>&lt;5° Excellent</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <div style="width: 16px; height: 16px; background: rgb(51, 204, 51); border-radius: 2px; flex-shrink: 0;"></div>
+                            <span>5-10° Very Good</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <div style="width: 16px; height: 16px; background: rgb(255, 140, 0); border-radius: 2px; flex-shrink: 0;"></div>
+                            <span>10-20° Good</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <div style="width: 16px; height: 16px; background: rgb(255, 0, 0); border-radius: 2px; flex-shrink: 0;"></div>
+                            <span>&gt;30° Poor</span>
+                        </div>
+                    </div>
                 </div>
-                <input type="range" id="time-slider" min="0" max="{len(trajectory_dates)-1}" value="{today_idx}" step="1">
-                <div id="current-date">{trajectory_dates[today_idx].strftime('%B %d, %Y')}</div>
             </div>
         </div>
-        <div class="model-container">
-            <img src="SO-mag.png" alt="Solar Orbiter Magnetometer" style="max-width: 100%; height: auto; border-radius: 10px; border: 2px solid #ddd;">
-            <div class="model-label">Solar Orbiter Magnetometer</div>
+        <div class="plot-container">
+            <div id="boresight-plot"></div>
+            <div style="margin-top: 15px; padding: 15px; background: #f0f8ff; border-radius: 8px; border-left: 4px solid #667eea;">
+                <div style="font-size: 13px; color: #555; line-height: 1.6;">
+                    <strong>📐 Boresight View Explanation:</strong><br>
+                    This shows Solar Orbiter's position as seen from Earth, looking towards the Sun (yellow dot at center).
+                    The colored square shows the spacecraft's current angular position (color indicates usefulness).
+                    Circles represent 20° and 40° angular separation.
+                    The blue line shows the predicted path over the next 7 days.
+                </div>
+            </div>
         </div>
     </div>
 
-    <div class="full-width-plot">
-        <div id="gse-plot"></div>
+    <div class="time-slider-container" style="max-width: 100%; margin: 0 auto 30px; padding: 20px; background: #f9f9f9; border-radius: 10px;">
+        <div class="slider-label" style="text-align: center; margin-bottom: 15px;">📅 Time Selection</div>
+        <div style="display: flex; justify-content: space-between; font-size: 12px; color: #999; margin-bottom: 5px;">
+            <span>{trajectory_dates[0].strftime('%d %b %Y')}</span>
+            <span>{trajectory_dates[-1].strftime('%d %b %Y')}</span>
+        </div>
+        <input type="range" id="time-slider" min="0" max="{len(trajectory_dates)-1}" value="{today_idx}" step="1">
+        <div id="current-date" style="text-align: center; font-weight: bold;">{trajectory_dates[today_idx].strftime('%B %d, %Y')}</div>
     </div>
 
     <div class="full-width-plot">
         <div id="rtn-plot"></div>
+    </div>
+
+    <div class="full-width-plot">
+        <div id="gse-plot"></div>
     </div>
 
     <div class="weather-map">
@@ -477,7 +554,9 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             colors: {trajectory_colors},
             ang_sep: {json.dumps(replace_nan_with_none(ang_sep))},
             dates: {json.dumps(trajectory_date_strs)},
-            today_idx: {today_idx}
+            today_idx: {today_idx},
+            long_sep: {json.dumps(replace_nan_with_none(long_sep))},
+            lat_sep: {json.dumps(replace_nan_with_none(lat_sep))}
         }};
 
         var currentIdx = orbitData.today_idx;
@@ -572,6 +651,86 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
 
         Plotly.newPlot('orbit-plot', [orbitTrace1, orbitTrace2, orbitTrace3, orbitTrace4, orbitTrace5], orbitLayout);
 
+        // Create boresight view plot
+        // Circle at 20 degrees
+        var circle20 = {{
+            type: 'scatter',
+            x: Array.from({{length: 100}}, (_, i) => 20 * Math.cos(2 * Math.PI * i / 100)),
+            y: Array.from({{length: 100}}, (_, i) => 20 * Math.sin(2 * Math.PI * i / 100)),
+            mode: 'lines',
+            line: {{color: 'gray', width: 1, dash: 'dot'}},
+            showlegend: false,
+            hoverinfo: 'skip'
+        }};
+
+        // Circle at 40 degrees
+        var circle40 = {{
+            type: 'scatter',
+            x: Array.from({{length: 100}}, (_, i) => 40 * Math.cos(2 * Math.PI * i / 100)),
+            y: Array.from({{length: 100}}, (_, i) => 40 * Math.sin(2 * Math.PI * i / 100)),
+            mode: 'lines',
+            line: {{color: 'gray', width: 1, dash: 'dot'}},
+            showlegend: false,
+            hoverinfo: 'skip'
+        }};
+
+        // Sun at center
+        var boresightSun = {{
+            x: [0],
+            y: [0],
+            mode: 'markers',
+            marker: {{size: 25, color: '#F0E442', symbol: 'circle', line: {{width: 2, color: 'orange'}}}},
+            name: 'Sun',
+            hovertemplate: 'Sun<extra></extra>'
+        }};
+
+        // Current spacecraft position
+        var boresightSC = {{
+            x: [orbitData.long_sep[currentIdx]],
+            y: [orbitData.lat_sep[currentIdx]],
+            mode: 'markers',
+            marker: {{size: 20, color: orbitData.colors[currentIdx], symbol: 'square', line: {{width: 3, color: 'black'}}}},
+            name: 'Solar Orbiter',
+            hovertemplate: 'Long: %{{x:.1f}}°<br>Lat: %{{y:.1f}}°<extra></extra>'
+        }};
+
+        // Next 7 days trajectory
+        var next7days = Math.min(currentIdx + 7, orbitData.long_sep.length - 1);
+        var futureLong = orbitData.long_sep.slice(currentIdx, next7days);
+        var futureLat = orbitData.lat_sep.slice(currentIdx, next7days);
+
+        var boresightFuture = {{
+            x: futureLong,
+            y: futureLat,
+            mode: 'lines',
+            line: {{color: '#0072B2', width: 2}},
+            name: 'Next 7 days',
+            hoverinfo: 'skip'
+        }};
+
+        var boresightLayout = {{
+            title: 'Earth-Sun-Spacecraft Angle (Boresight View)',
+            xaxis: {{
+                title: 'Longitude Separation (°)',
+                range: [-45, 45],
+                zeroline: true,
+                scaleanchor: 'y',
+                scaleratio: 1
+            }},
+            yaxis: {{
+                title: 'Latitude Separation (°)',
+                range: [-45, 45],
+                zeroline: true
+            }},
+            hovermode: 'closest',
+            showlegend: true,
+            height: 500,
+            paper_bgcolor: 'white',
+            plot_bgcolor: '#fafafa'
+        }};
+
+        Plotly.newPlot('boresight-plot', [circle20, circle40, boresightSun, boresightFuture, boresightSC], boresightLayout);
+
         // Time slider interactivity
         document.getElementById('time-slider').addEventListener('input', function(e) {{
             currentIdx = parseInt(e.target.value);
@@ -611,6 +770,23 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
                 'marker.color': [orbitData.colors[currentIdx]],
                 'hovertemplate': ['Solar Orbiter<br>Ang Sep: ' + angSep.toFixed(1) + '°<extra></extra>']
             }}, [4]);
+
+            // Update boresight plot
+            // Update current spacecraft position
+            Plotly.restyle('boresight-plot', {{
+                x: [[orbitData.long_sep[currentIdx]]],
+                y: [[orbitData.lat_sep[currentIdx]]],
+                'marker.color': [orbitData.colors[currentIdx]]
+            }}, [4]);
+
+            // Update next 7 days trajectory
+            var next7days = Math.min(currentIdx + 7, orbitData.long_sep.length - 1);
+            var futureLong = orbitData.long_sep.slice(currentIdx, next7days);
+            var futureLat = orbitData.lat_sep.slice(currentIdx, next7days);
+            Plotly.restyle('boresight-plot', {{
+                x: [futureLong],
+                y: [futureLat]
+            }}, [3]);
         }});
 '''
 
@@ -637,7 +813,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             y: gseData.bx,
             mode: 'lines',
             name: 'Bx',
-            line: {{color: 'red', width: 1.5}}
+            line: {{color: 'rgba(255, 0, 0, 0.3)', width: 1.5}}
         }};
 
         var gseTrace2 = {{
@@ -645,15 +821,21 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             y: gseData.by,
             mode: 'lines',
             name: 'By',
-            line: {{color: 'green', width: 1.5}}
+            line: {{color: 'rgba(0, 150, 0, 0.3)', width: 1.5}}
         }};
+
+        // Color Bz based on southward threshold - use markers mode to show colors
+        var bzColors = gseData.bz.map(function(val) {{
+            return val < -20 ? 'rgb(255, 140, 0)' : 'rgb(0, 0, 255)';
+        }});
 
         var gseTrace3 = {{
             x: gseData.time,
             y: gseData.bz,
-            mode: 'lines',
+            mode: 'lines+markers',
             name: 'Bz',
-            line: {{color: 'blue', width: 1.5}}
+            line: {{color: 'blue', width: 0.5}},
+            marker: {{color: bzColors, size: 3}}
         }};
 
         var gseTrace4 = {{
@@ -676,7 +858,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
         }};
 
         var gseLayout = {{
-            title: 'Magnetic Field - GSE Coordinates',
+            title: 'Magnetic Field - GSE Coordinates (DEMO: Not rotated to GSE frame)',
             xaxis: {{title: 'Time', domain: [0, 0.48]}},
             yaxis: {{title: 'B (nT)'}},
             xaxis2: {{title: 'Time', domain: [0.52, 1]}},
@@ -685,7 +867,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             showlegend: true,
             height: 400,
             annotations: [
-                {{'text': 'Components', 'x': 0.24, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}},
+                {{'text': 'Components (Bz orange when < -20 nT)', 'x': 0.24, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}},
                 {{'text': 'Magnitude (green = >40 nT)', 'x': 0.76, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}}
             ]
         }};
@@ -724,7 +906,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             y: rtnData.br,
             mode: 'lines',
             name: 'Br (Radial)',
-            line: {{color: 'red', width: 1.5}}
+            line: {{color: 'rgba(255, 0, 0, 0.3)', width: 1.5}}
         }};
 
         var rtnTrace2 = {{
@@ -732,15 +914,21 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             y: rtnData.bt,
             mode: 'lines',
             name: 'Bt (Tangential)',
-            line: {{color: 'green', width: 1.5}}
+            line: {{color: 'rgba(0, 150, 0, 0.3)', width: 1.5}}
         }};
+
+        // Color Bn based on southward threshold - use markers mode to show colors
+        var bnColors = rtnData.bn.map(function(val) {{
+            return val < -20 ? 'rgb(255, 140, 0)' : 'rgb(0, 0, 255)';
+        }});
 
         var rtnTrace3 = {{
             x: rtnData.time,
             y: rtnData.bn,
-            mode: 'lines',
+            mode: 'lines+markers',
             name: 'Bn (Normal)',
-            line: {{color: 'blue', width: 1.5}}
+            line: {{color: 'blue', width: 0.5}},
+            marker: {{color: bnColors, size: 3}}
         }};
 
         var rtnTrace4 = {{
@@ -764,7 +952,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             showlegend: true,
             height: 400,
             annotations: [
-                {{'text': 'Components', 'x': 0.24, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}},
+                {{'text': 'Components (Bn orange when < -20 nT)', 'x': 0.24, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}},
                 {{'text': 'Magnitude (green = >40 nT)', 'x': 0.76, 'y': 1.08, 'xref': 'paper', 'yref': 'paper', 'showarrow': false, 'font': {{'size': 14, 'color': '#666'}}}}
             ]
         }};
