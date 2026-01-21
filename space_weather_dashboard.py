@@ -431,16 +431,16 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
 </head>
 <body>
     <div class="header">
-        <h1>🛰️ Solar Orbiter Space Weather Prediction Dashboard</h1>
+        <h1> Solar Orbiter MAG - Space Weather Prediction Dashboard</h1>
         <p style="font-size: 20px; color: #667eea; font-weight: bold; margin: 10px 0;">{datetime(2026, 1, 20).strftime('%B %d, %Y')}</p>
         <p style="font-size: 14px; color: #999; margin: 5px 0;">Orbit trajectory shows extended period | Magnetic field data: {first_date_str} to {last_date_str}</p>
     </div>
 
     <div class="summary-box">
-        <div class="summary-title">⚡ Space Weather Prediction Summary</div>
+        <div class="summary-title"> Space Weather Prediction Summary</div>
         <div class="summary-content">
             <div class="summary-item">
-                <div class="summary-label">Solar Orbiter Usefulness:</div>
+                <div class="summary-label">Solar Orbiter Usefulness for Earth Space Weather Prediction:</div>
                 <div class="{'status-yes' if assessment['is_useful'] else 'status-no'}">
                     {'✓ YES - USEFUL' if assessment['is_useful'] else '✗ NOT OPTIMAL'}
                 </div>
@@ -480,10 +480,18 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
 
     <div class="container" style="grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 15px;">
         <div class="plot-container">
+            <div style="margin-bottom: 10px; text-align: center;">
+                <button id="btn-xy" onclick="switchPlane('xy')" style="padding: 8px 16px; margin: 0 5px; background: #667eea; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">XY Plane</button>
+                <button id="btn-yz" onclick="switchPlane('yz')" style="padding: 8px 16px; margin: 0 5px; background: #ccc; color: #333; border: none; border-radius: 5px; cursor: pointer;">YZ Plane</button>
+                <button id="btn-xz" onclick="switchPlane('xz')" style="padding: 8px 16px; margin: 0 5px; background: #ccc; color: #333; border: none; border-radius: 5px; cursor: pointer;">XZ Plane</button>
+            </div>
             <div style="display: grid; grid-template-columns: 1fr 160px; gap: 15px;">
                 <div id="orbit-plot"></div>
                 <div style="padding: 15px; background: #f9f9f9; border-radius: 8px; height: fit-content;">
                     <div style="font-weight: bold; margin-bottom: 10px; font-size: 13px; color: #333;">🎨 Legend</div>
+                    <div style="font-size: 11px; color: #666; margin-bottom: 12px; line-height: 1.4; font-style: italic;">
+                        Angular separation for Earth space weather prediction usefulness
+                    </div>
                     <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <div style="width: 16px; height: 16px; background: rgb(0, 102, 255); border-radius: 2px; flex-shrink: 0;"></div>
@@ -520,7 +528,7 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
     </div>
 
     <div class="time-slider-container" style="max-width: 100%; margin: 0 auto 30px; padding: 20px; background: #f9f9f9; border-radius: 10px;">
-        <div class="slider-label" style="text-align: center; margin-bottom: 15px;">📅 Time Selection</div>
+        <div class="slider-label" style="text-align: center; margin-bottom: 15px;">📅 Orbit Time Selection</div>
         <div style="display: flex; justify-content: space-between; font-size: 12px; color: #999; margin-bottom: 5px;">
             <span>{trajectory_dates[0].strftime('%d %b %Y')}</span>
             <span>{trajectory_dates[-1].strftime('%d %b %Y')}</span>
@@ -537,10 +545,22 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
         <div id="gse-plot"></div>
     </div>
 
+    <div class="full-width-plot" style="background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); text-align: center;">
+        <h2 style="color: #333; margin-bottom: 15px;">🌊 Solar Orbiter Solar Wind Plasma Data</h2>
+        <p style="color: #666; font-size: 16px; line-height: 1.8;">
+            View the latest Solar Orbiter SWA (Solar Wind Analyser) quicklook plots including plasma measurements:<br>
+            <a href="https://www.mssl.ucl.ac.uk/missions/solo_swa_quicklooks/swa_stream_today.html" target="_blank"
+               style="color: #667eea; text-decoration: none; font-weight: bold; font-size: 18px; display: inline-block; margin-top: 10px;">
+                📊 MSSL UCL Solar Orbiter SWA Daily Quicklook (Updates Daily)
+            </a>
+        </p>
+    </div>
+
     <div class="weather-map">
         <h2>🌤️ UK & Ireland Aurora Viewing Conditions</h2>
         <div id="weather-info" style="padding: 30px;">
             <p style="font-size: 24px; color: #00cc66; font-weight: bold;">Clear Sky Probability: 75%</p>
+            <p style="font-size: 14px; color: #999; margin-top: 15px; font-style: italic;">⚠️ DEMO PURPOSES ONLY - Not actual weather data</p>
         </div>
     </div>
 
@@ -549,8 +569,10 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
         var orbitData = {{
             sc_x: {json.dumps(replace_nan_with_none(sc_x))},
             sc_y: {json.dumps(replace_nan_with_none(sc_y))},
+            sc_z: {json.dumps(replace_nan_with_none(sc_z))},
             earth_x: {json.dumps(replace_nan_with_none(earth_x))},
             earth_y: {json.dumps(replace_nan_with_none(earth_y))},
+            earth_z: {json.dumps(replace_nan_with_none(earth_z))},
             colors: {trajectory_colors},
             ang_sep: {json.dumps(replace_nan_with_none(ang_sep))},
             dates: {json.dumps(trajectory_date_strs)},
@@ -558,6 +580,8 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             long_sep: {json.dumps(replace_nan_with_none(long_sep))},
             lat_sep: {json.dumps(replace_nan_with_none(lat_sep))}
         }};
+
+        var currentPlane = 'xy';
 
         var currentIdx = orbitData.today_idx;
 
@@ -650,6 +674,98 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
         }};
 
         Plotly.newPlot('orbit-plot', [orbitTrace1, orbitTrace2, orbitTrace3, orbitTrace4, orbitTrace5], orbitLayout);
+
+        // Function to switch between plane views
+        function switchPlane(plane) {{
+            currentPlane = plane;
+
+            // Update button styles
+            document.getElementById('btn-xy').style.background = plane === 'xy' ? '#667eea' : '#ccc';
+            document.getElementById('btn-xy').style.color = plane === 'xy' ? 'white' : '#333';
+            document.getElementById('btn-xy').style.fontWeight = plane === 'xy' ? 'bold' : 'normal';
+
+            document.getElementById('btn-yz').style.background = plane === 'yz' ? '#667eea' : '#ccc';
+            document.getElementById('btn-yz').style.color = plane === 'yz' ? 'white' : '#333';
+            document.getElementById('btn-yz').style.fontWeight = plane === 'yz' ? 'bold' : 'normal';
+
+            document.getElementById('btn-xz').style.background = plane === 'xz' ? '#667eea' : '#ccc';
+            document.getElementById('btn-xz').style.color = plane === 'xz' ? 'white' : '#333';
+            document.getElementById('btn-xz').style.fontWeight = plane === 'xz' ? 'bold' : 'normal';
+
+            var update = {{}};
+            var layoutUpdate = {{}};
+
+            if (plane === 'xy') {{
+                update = {{
+                    x: [
+                        [0],
+                        orbitData.earth_x,
+                        orbitData.sc_x,
+                        [orbitData.earth_x[currentIdx]],
+                        [orbitData.sc_x[currentIdx]]
+                    ],
+                    y: [
+                        [0],
+                        orbitData.earth_y,
+                        orbitData.sc_y,
+                        [orbitData.earth_y[currentIdx]],
+                        [orbitData.sc_y[currentIdx]]
+                    ]
+                }};
+                layoutUpdate = {{
+                    title: 'XY Plane View (Heliocentric)',
+                    'xaxis.title': 'X (AU)',
+                    'yaxis.title': 'Y (AU)'
+                }};
+            }} else if (plane === 'yz') {{
+                update = {{
+                    x: [
+                        [0],
+                        orbitData.earth_y,
+                        orbitData.sc_y,
+                        [orbitData.earth_y[currentIdx]],
+                        [orbitData.sc_y[currentIdx]]
+                    ],
+                    y: [
+                        [0],
+                        orbitData.earth_z,
+                        orbitData.sc_z,
+                        [orbitData.earth_z[currentIdx]],
+                        [orbitData.sc_z[currentIdx]]
+                    ]
+                }};
+                layoutUpdate = {{
+                    title: 'YZ Plane View (Heliocentric)',
+                    'xaxis.title': 'Y (AU)',
+                    'yaxis.title': 'Z (AU)'
+                }};
+            }} else if (plane === 'xz') {{
+                update = {{
+                    x: [
+                        [0],
+                        orbitData.earth_x,
+                        orbitData.sc_x,
+                        [orbitData.earth_x[currentIdx]],
+                        [orbitData.sc_x[currentIdx]]
+                    ],
+                    y: [
+                        [0],
+                        orbitData.earth_z,
+                        orbitData.sc_z,
+                        [orbitData.earth_z[currentIdx]],
+                        [orbitData.sc_z[currentIdx]]
+                    ]
+                }};
+                layoutUpdate = {{
+                    title: 'XZ Plane View (Heliocentric)',
+                    'xaxis.title': 'X (AU)',
+                    'yaxis.title': 'Z (AU)'
+                }};
+            }}
+
+            Plotly.restyle('orbit-plot', update, [0, 1, 2, 3, 4]);
+            Plotly.relayout('orbit-plot', layoutUpdate);
+        }}
 
         // Create boresight view plot
         // Circle at 20 degrees
@@ -757,16 +873,36 @@ def create_space_weather_dashboard(trajectory_data, spacecraft_name, first_date_
             }}
             usefulnessText.innerHTML = 'Angular separation: ' + angSep.toFixed(1) + '°';
 
+            // Update Earth and Spacecraft positions based on current plane view
+            var earthX, earthY, scX, scY;
+
+            if (currentPlane === 'xy') {{
+                earthX = orbitData.earth_x[currentIdx];
+                earthY = orbitData.earth_y[currentIdx];
+                scX = orbitData.sc_x[currentIdx];
+                scY = orbitData.sc_y[currentIdx];
+            }} else if (currentPlane === 'yz') {{
+                earthX = orbitData.earth_y[currentIdx];
+                earthY = orbitData.earth_z[currentIdx];
+                scX = orbitData.sc_y[currentIdx];
+                scY = orbitData.sc_z[currentIdx];
+            }} else if (currentPlane === 'xz') {{
+                earthX = orbitData.earth_x[currentIdx];
+                earthY = orbitData.earth_z[currentIdx];
+                scX = orbitData.sc_x[currentIdx];
+                scY = orbitData.sc_z[currentIdx];
+            }}
+
             // Update Earth position
             Plotly.restyle('orbit-plot', {{
-                x: [[orbitData.earth_x[currentIdx]]],
-                y: [[orbitData.earth_y[currentIdx]]]
+                x: [[earthX]],
+                y: [[earthY]]
             }}, [3]);
 
             // Update Solar Orbiter position with color based on usefulness
             Plotly.restyle('orbit-plot', {{
-                x: [[orbitData.sc_x[currentIdx]]],
-                y: [[orbitData.sc_y[currentIdx]]],
+                x: [[scX]],
+                y: [[scY]],
                 'marker.color': [orbitData.colors[currentIdx]],
                 'hovertemplate': ['Solar Orbiter<br>Ang Sep: ' + angSep.toFixed(1) + '°<extra></extra>']
             }}, [4]);
